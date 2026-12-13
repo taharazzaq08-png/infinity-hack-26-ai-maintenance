@@ -5,3 +5,4 @@ xgboost
 streamlit
 requests
 python-dotenv
+pymupdf
