@@ -1,0 +1,159 @@
+"""Scoring: fleet status + single new sensor readings (what judges will test)."""
+import json
+
+import pandas as pd
+import xgboost as xgb
+
+from src import config
+from src.config import SENSORS
+from src.data.features import FEATURE_COLS, build_features
+from src.data.load import load_all
+from src.model.explain import explain
+
+LOOKBACK_ROWS = 48  # enough history for the 24h windows
+
+
+class Predictor:
+    def __init__(self, data=None):
+        mp, jp = config.ARTIFACT_DIR / "model.json", config.ARTIFACT_DIR / "meta.json"
+        if not (mp.exists() and jp.exists()):
+            raise FileNotFoundError("Model not trained yet. Run: python -m src.model.train")
+        self.meta = json.loads(jp.read_text())
+        self.model = xgb.XGBClassifier()
+        self.model.load_model(mp)
+        self.data = data if data is not None else load_all()
+        self._latest = None
+
+    # ---- helpers -------------------------------------------------------
+    def status(self, p: float) -> str:
+        if p >= self.meta["threshold_red"]:
+            return "red"
+        if p >= self.meta["threshold_yellow"]:
+            return "yellow"
+        return "green"
+
+    _RANK = {"green": 0, "yellow": 1, "red": 2}
+
+    def anomaly_check(self, vals: dict) -> tuple[str, list[str]]:
+        """Point-in-time check of the CURRENT reading against healthy norms.
+
+        The XGBoost model looks at 24h trends, so a sudden single-row spike barely
+        moves it. This catches that case: yellow if one sensor is >=3 std devs from
+        normal, red if two sensors are, or any sensor is >=5.
+        """
+        base, std = self.meta["baseline"], self.meta.get("sensor_std", {})
+        zs = {s: (float(vals[s]) - base[s]) / std[s] for s in SENSORS if std.get(s)}
+        hits = {s: z for s, z in zs.items() if abs(z) >= 3}
+        level = "green"
+        if hits:
+            level = "yellow"
+        if len(hits) >= 2 or any(abs(z) >= 5 for z in zs.values()):
+            level = "red"
+        msgs = [f"{s.capitalize()} reading is {abs(z):.1f} std devs "
+                f"{'above' if z > 0 else 'below'} normal ({vals[s]:.1f} vs {base[s]:.1f})"
+                for s, z in sorted(hits.items(), key=lambda kv: -abs(kv[1]))]
+        return level, msgs
+
+    def _combine(self, model_status: str, anomaly_level: str) -> str:
+        return max(model_status, anomaly_level, key=self._RANK.get)
+
+    def machine_ids(self) -> list[int]:
+        return sorted(int(m) for m in self.data["machines"]["machineID"].unique())
+
+    def last_reading(self, machine_id: int) -> dict:
+        tel = self.data["telemetry"]
+        row = tel[tel["machineID"] == machine_id].sort_values("datetime").iloc[-1]
+        return {s: float(row[s]) for s in SENSORS}
+
+    def _subset(self, machine_ids=None):
+        tel = self.data["telemetry"]
+        if machine_ids is not None:
+            tel = tel[tel["machineID"].isin(machine_ids)]
+        return (tel.sort_values(["machineID", "datetime"])
+                   .groupby("machineID").tail(LOOKBACK_ROWS))
+
+    # ---- fleet ---------------------------------------------------------
+    def score_latest(self) -> pd.DataFrame:
+        """Risk, status and reasons for every machine at its latest reading."""
+        if self._latest is None:
+            feats = build_features(self._subset(), self.data["errors"],
+                                   self.data["maint"], self.data["machines"])
+            last = feats.groupby("machineID").tail(1).reset_index(drop=True)
+            X = last[FEATURE_COLS]
+            p = self.model.predict_proba(X)[:, 1]
+            model_reasons = explain(self.model, X, self.meta)
+            statuses, reasons = [], []
+            for i, v in enumerate(p):
+                lvl, msgs = self.anomaly_check(last.iloc[i][SENSORS])
+                statuses.append(self._combine(self.status(v), lvl))
+                reasons.append(msgs + model_reasons[i])
+            self._latest = pd.DataFrame({
+                "machineID": last["machineID"], "as_of": last["datetime"],
+                "risk": p, "status": statuses, "reasons": reasons,
+            }).sort_values("machineID").reset_index(drop=True)
+        return self._latest
+
+    # ---- new readings --------------------------------------------------
+    def score_reading(self, machine_id: int, reading: dict, errors=None,
+                      timestamp=None, persist: bool = False) -> dict:
+        """Score one new sensor row for a machine.
+
+        reading: {"volt":..,"rotate":..,"pressure":..,"vibration":..}
+        errors:  optional list like ["error1","error3"] seen at this timestamp
+        persist: append the row to the machine's history (so later rows chain on it)
+        """
+        missing = [s for s in SENSORS if reading.get(s) is None]
+        if missing:
+            raise ValueError(f"Missing sensor values: {missing}")
+        machine_id = int(machine_id)
+        tel = self.data["telemetry"]
+        hist = tel[tel["machineID"] == machine_id].sort_values("datetime")
+        if hist.empty:
+            raise ValueError(f"Unknown machineID {machine_id}")
+        ts = (pd.Timestamp(timestamp) if timestamp is not None
+              else hist["datetime"].iloc[-1] + pd.Timedelta(hours=1))
+        new = pd.DataFrame([{"datetime": ts, "machineID": machine_id,
+                             **{s: float(reading[s]) for s in SENSORS}}])
+        new["datetime"] = new["datetime"].astype("datetime64[ns]")
+
+        err = self.data["errors"]
+        err = err[err["machineID"] == machine_id]
+        if errors:
+            add = pd.DataFrame({"datetime": [ts] * len(errors), "machineID": machine_id,
+                                "errorID": list(errors)})
+            add["datetime"] = add["datetime"].astype("datetime64[ns]")
+            err = pd.concat([err, add], ignore_index=True)
+
+        sub = pd.concat([hist.tail(LOOKBACK_ROWS - 1), new], ignore_index=True)
+        feats = build_features(
+            sub, err,
+            self.data["maint"][self.data["maint"]["machineID"] == machine_id],
+            self.data["machines"][self.data["machines"]["machineID"] == machine_id])
+        row = feats.tail(1)
+        X = row[FEATURE_COLS]
+        p = float(self.model.predict_proba(X)[:, 1][0])
+
+        if persist:
+            self.data["telemetry"] = pd.concat([tel, new], ignore_index=True)
+            if errors:
+                self.data["errors"] = pd.concat([self.data["errors"], add], ignore_index=True)
+            self._latest = None
+        lvl, anomaly_msgs = self.anomaly_check({s: float(reading[s]) for s in SENSORS})
+        return {"machineID": machine_id, "timestamp": ts, "risk": p,
+                "status": self._combine(self.status(p), lvl),
+                "reasons": anomaly_msgs + explain(self.model, X, self.meta)[0]}
+
+    def score_rows(self, df: pd.DataFrame, persist: bool = True) -> pd.DataFrame:
+        """Batch: df needs machineID + the 4 sensors; datetime and errors optional."""
+        out = []
+        for _, r in df.iterrows():
+            errs = None
+            if "errors" in df.columns and isinstance(r["errors"], str) and r["errors"].strip():
+                errs = [e.strip() for e in r["errors"].replace(";", ",").split(",") if e.strip()]
+            res = self.score_reading(
+                int(r["machineID"]), {s: r[s] for s in SENSORS}, errors=errs,
+                timestamp=r["datetime"] if "datetime" in df.columns and pd.notna(r["datetime"]) else None,
+                persist=persist)
+            res["reasons"] = "; ".join(res["reasons"])
+            out.append(res)
+        return pd.DataFrame(out)

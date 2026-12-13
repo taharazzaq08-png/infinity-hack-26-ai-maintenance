@@ -1,0 +1,11 @@
+{
+  "test_failures": 102,
+  "detected_any_time": 1.0,
+  "warned_at_least_1h_before": 1.0,
+  "warned_at_least_6h_before": 1.0,
+  "warned_at_least_12h_before": 1.0,
+  "median_lead_time_hours": 23.0,
+  "alert_episodes": 126,
+  "false_alarm_episodes": 24,
+  "false_alarms_per_machine_per_month": 0.13090909090909092
+}
