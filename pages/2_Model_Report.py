@@ -5,7 +5,10 @@ import streamlit as st
 
 from src import config
 
-st.set_page_config(page_title="Model Report", page_icon="📊", layout="wide")
+from src import auth
+
+auth.require_role("supervisor", "manager")
+
 st.title("📊 Failure-prediction accuracy report")
 
 path = config.ARTIFACT_DIR / "metrics.json"

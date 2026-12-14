@@ -1,18 +1,20 @@
 import streamlit as st
 
-from src import config
+from src import auth
 
 st.set_page_config(page_title="AI Maintenance Engineer", page_icon="🛠️", layout="wide")
-st.title("🛠️ AI Maintenance Engineer")
-st.caption("Predict failures · guide technicians in English / Roman Urdu · automate paperwork")
 
-st.markdown(
-    """
-**Pages (left sidebar)**
-- **Dashboard** - every machine as 🟢 / 🟡 / 🔴, reasons for the risk, and a form to score a *new* sensor reading
-- **Model Report** - precision, recall, F1 and confusion matrix on a held-out future period
-"""
-)
-
-if not (config.ARTIFACT_DIR / "model.json").exists():
-    st.warning("Model not trained yet. Run `python -m src.model.train` first (see README).")
+user = auth.current_user()
+if user is None:
+    pg = st.navigation([st.Page(auth.login_page, title="Sign in", icon="🔐")])
+else:
+    pages = [st.Page(path, title=title, icon=icon, default=(i == 0))
+             for i, (path, title, icon) in enumerate(auth.ROLES[user["role"]]["pages"])]
+    pg = st.navigation(pages)
+    with st.sidebar:
+        info = auth.ROLES[user["role"]]
+        st.markdown(f"{info['icon']} **{user['name']}**  \n{info['label']}")
+        if st.button("Sign out"):
+            auth.sign_out()
+            st.rerun()
+pg.run()

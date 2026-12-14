@@ -7,7 +7,10 @@ from src.agent.manual_qa import answer_question
 from src.rag import ingest
 from src.rag.search import ManualSearch, ref
 
-st.set_page_config(page_title="Ask the Engineer", page_icon="💬", layout="wide")
+from src import auth
+
+auth.require_role("technician", "supervisor")
+
 st.title("💬 Ask the AI maintenance engineer")
 st.caption("Describe the problem in English or Roman Urdu. Answers come only from the manuals, with page references.")
 

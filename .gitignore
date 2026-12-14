@@ -5,3 +5,4 @@ __pycache__/
 .streamlit/secrets.toml
 data/raw/*.csv
 .DS_Store
+data/work_orders.db

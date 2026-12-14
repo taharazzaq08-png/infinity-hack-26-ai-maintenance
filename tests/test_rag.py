@@ -20,6 +20,8 @@ PAGES = [
      "Motor will not start | Two supply cables interrupted | Check the control panel and cables"),
     "4 NOISE\nUnusual noise with load: check coupling alignment and the base.\nBearing noise: replace the bearing.",
     "5 LUBRICATION\nGrease the bearings every 4000 hours. Use the grease type on the nameplate.",
+    ("6 STARTING THE MOTOR\nBefore starting the motor, start the cooling fans. Turn the shaft by hand,\n"
+     "then start the motor with no load. After the motor has started, check the starting current."),
 ]
 OFFSET = 6  # footers carry printed numbers = pdf page + 6
 
@@ -128,3 +130,59 @@ def test_llm_down_message_is_in_the_users_language(manual_dir, monkeypatch):
     monkeypatch.setattr(llm, "chat", boom)
     res = manual_qa.answer_question("motor bohat garam ho rahi hai", s)
     assert "dastiyab" in res["answer"] and res["sources"]
+
+
+def _counting_llm(router_reply, answer="ok [PDF p.4]"):
+    calls = {"answer": 0}
+
+    def chat(prompt, system=None, order=None):
+        if "Return ONLY JSON" in prompt:
+            if isinstance(router_reply, Exception):
+                raise router_reply
+            return router_reply
+        calls["answer"] += 1
+        return answer
+
+    return chat, calls
+
+
+def test_fault_table_beats_generic_start_procedure(manual_dir):
+    s = ManualSearch(ingest.build_chunks(manual_dir)[0])
+    q = "motor does not start"
+    assert s.search(q, trouble_boost=False)[0]["pdf_page"] == 7  # decoy wins without the boost
+    assert s.search(q)[0]["pdf_page"] == 4                       # fault table wins with it
+
+
+def test_off_topic_gets_polite_refusal_in_users_language(manual_dir, monkeypatch):
+    s = ManualSearch(ingest.build_chunks(manual_dir)[0])
+    chat, calls = _counting_llm('{"intent": "off_topic", "language": "roman_urdu", "english_query": "joke"}')
+    monkeypatch.setattr(llm, "chat", chat)
+    res = manual_qa.answer_question("mujhe ek joke sunao", s)
+    assert res["kind"] == "off_topic" and "dayre se bahar" in res["answer"]
+    assert res["sources"] == [] and calls["answer"] == 0
+
+
+def test_greeting_works_even_when_llm_is_down(manual_dir, monkeypatch):
+    s = ManualSearch(ingest.build_chunks(manual_dir)[0])
+    chat, _ = _counting_llm(RuntimeError("down"))
+    monkeypatch.setattr(llm, "chat", chat)
+    res = manual_qa.answer_question("Hello", s)
+    assert res["kind"] == "greeting" and "maintenance engineer" in res["answer"]
+
+
+def test_question_unrelated_to_manual_says_not_available_without_asking_llm(manual_dir, monkeypatch):
+    s = ManualSearch(ingest.build_chunks(manual_dir)[0])
+    chat, calls = _counting_llm('{"intent": "maintenance", "language": "english", "english_query": "capital of France"}')
+    monkeypatch.setattr(llm, "chat", chat)
+    res = manual_qa.answer_question("what is the capital of France", s)
+    assert res["kind"] == "not_found" and "not available" in res["answer"]
+    assert res["sources"] == [] and calls["answer"] == 0
+
+
+def test_not_in_manual_marker_becomes_localized_message(manual_dir, monkeypatch):
+    s = ManualSearch(ingest.build_chunks(manual_dir)[0])
+    chat, _ = _counting_llm('{"intent": "maintenance", "language": "roman_urdu", "english_query": "motor bearing grease"}',
+                            answer="NOT_IN_MANUAL")
+    monkeypatch.setattr(llm, "chat", chat)
+    res = manual_qa.answer_question("motor ki grease kitni dein", s)
+    assert res["kind"] == "not_found" and "mojood nahi" in res["answer"] and res["sources"] == []
