@@ -1,7 +1,9 @@
 # AI Maintenance Engineer for Pakistani Factories
 
 **The Infinity Hack '26 — AI Track (Virtual Hackathon)**
+
 🔗 **Live Demo:** https://ai-maintenance-engineer.streamlit.app/
+
 An AI maintenance engineer that predicts which machine will fail within 24 hours, tells floor technicians how to fix it in **English, Roman Urdu, or Urdu** (text or voice) with exact manual page numbers and past repair history, and automatically creates work orders and Telegram alerts.
 
 ---
