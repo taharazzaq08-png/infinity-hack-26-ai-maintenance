@@ -4,6 +4,8 @@
 
 🔗 **Live Demo:** https://ai-maintenance-engineer.streamlit.app/
 
+🎬 **Demo Video (3 min):** https://drive.google.com/file/d/1d3hdmHK5GMGniJ_1EkArdRZJN-OegR_V/view?usp=sharing
+
 An AI maintenance engineer that predicts which machine will fail within 24 hours, tells floor technicians how to fix it in **English, Roman Urdu, or Urdu** (text or voice) with exact manual page numbers and past repair history, and automatically creates work orders and Telegram alerts.
 
 ---
@@ -94,6 +96,22 @@ The repository includes pre-trained artifacts (`artifacts/`), the loaded motor m
    TELEGRAM_BOT_TOKEN = "..."
    TELEGRAM_CHAT_ID = "..."
    ```
+
+---
+
+## Limitations
+
+We would rather state these plainly than have them found in a live test.
+
+- **Simulated data, not a real plant.** The model is trained and tested on the public Microsoft Azure Predictive Maintenance dataset (100 simulated machines). The metrics above show it works on that data; a real factory would need retraining and recalibration on its own telemetry.
+- **The model leans on error logs.** Feature importance is dominated by 24h error counts and hours since maintenance. Sensor readings (voltage, rotation, pressure, vibration) contribute much less, so a machine with a bad sensor value but a clean error log is caught mainly by the z-score spike check, not by XGBoost.
+- **Lead time is capped by the 24h window.** The 23.0h median warning lead time is close to the maximum possible for a 24h prediction horizon, so it should not be read as "warns a day in advance in every case". Event-level results come from 102 test failures, a small sample.
+- **One manual.** Manual Q&A is built on a single document (WEG motor troubleshooting guide). Questions about other equipment return "not in the manual" rather than a guess.
+- **Keyword-style retrieval.** Search uses TF-IDF (word and character n-grams) with a fault-table boost, not embeddings, so heavily paraphrased questions can miss the right page. Roman Urdu relies on an LLM plus a small built-in glossary as fallback, so unusual spellings or slang can be misread.
+- **Depends on external APIs.** Answers need a Gemini or Groq key, voice needs Groq Whisper, and alerts need a Telegram bot. Without keys the dashboard and prediction still work, but chat, voice and alerts do not. Urdu speech recognition accuracy varies with accent and background noise.
+- **Demo-level login.** Role selection is one click with no passwords. Server-side checks stop a role from opening another role's pages, but this is not production authentication.
+- **Work orders are not durable on the free cloud tier.** They are stored in a local SQLite file, which resets when Streamlit Community Cloud restarts the app. A production version would use a managed database.
+- **Static fleet snapshot online.** The deployed app uses a small snapshot of the dataset; new readings come from the single-reading scorer or CSV upload, not from live machine feeds.
 
 ---
 
