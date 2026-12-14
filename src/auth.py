@@ -60,20 +60,30 @@ def require_role(*roles: str) -> dict:
 
 
 def login_page() -> None:
-    st.title("🛠️ AI Maintenance Engineer")
-    st.caption("Predict failures, guide technicians in English / Roman Urdu, and automate the paperwork. "
-               "Choose how you want to use it:")
+    st.markdown(
+        '<div class="hero-box">'
+        '<h1>🛠️ AI Maintenance Engineer</h1>'
+        '<p>Predict machine failures 24h ahead, guide technicians in Urdu / Roman Urdu / English '
+        'by voice or text, and automate work orders &amp; alerts.</p>'
+        '<div class="hero-pills">'
+        '<span class="hero-pill">⚡ 24h Failure Prediction</span>'
+        '<span class="hero-pill">🎙️ Urdu Voice + Manual Citations</span>'
+        '<span class="hero-pill">🧾 Auto Work Orders &amp; Telegram</span>'
+        '</div></div>',
+        unsafe_allow_html=True,
+    )
+    st.subheader("Choose your role to enter")
     names = wo.technicians()
     cols = st.columns(3)
     for col, (role, info) in zip(cols, ROLES.items()):
         with col:
             with st.container(border=True):
-                st.subheader(f"{info['icon']} {info['label']}")
+                st.markdown(f"### {info['icon']} {info['label']}")
                 st.write(info["need"])
                 name = None
                 if role == "technician":
                     name = st.selectbox("Who are you?", names, key="login_tech")
-                if st.button(f"Enter as {info['label']}", key=f"enter_{role}", type="primary"):
+                if st.button(f"Enter as {info['label']}", key=f"enter_{role}", type="primary", width="stretch"):
                     sign_in(role, name)
                     st.rerun()
-    st.caption("Demo access: one click, no password. A real deployment would use company sign-in.")
+    st.caption("Demo access: one click, no password. A real deployment would use company sign-in (SSO).")

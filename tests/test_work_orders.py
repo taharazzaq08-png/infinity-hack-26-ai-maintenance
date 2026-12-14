@@ -99,3 +99,27 @@ def test_update_validation(env, monkeypatch):
         wo.update_order(9999, status="done", db_path=db)
     wo.update_order(order["id"], status="in_progress", technician="Sara", db_path=db)
     assert wo.list_orders("in_progress", db_path=db)[0]["technician"] == "Sara"
+
+
+def test_mark_repaired_resets_red_machine_to_green_and_can_retrigger():
+    if not (config.ARTIFACT_DIR / "model.json").exists():
+        pytest.skip("Model artifact not present")
+    from src.data.load import load_all
+    from src.model.predict import Predictor
+
+    pred = Predictor(data=load_all(config.SNAPSHOT_DIR))
+    before = pred.score_latest().set_index("machineID")
+    red_mids = before.index[before["status"] == "red"].tolist()
+    assert red_mids, "Expected at least one red machine in snapshot"
+    mid = int(red_mids[0])
+
+    repaired = pred.mark_repaired(mid)
+    assert repaired["status"] == "green"
+    after = pred.score_latest().set_index("machineID")
+    assert after.loc[mid, "status"] == "green"
+
+    # A subsequent bad reading turns it red again
+    spike = pred.score_reading(mid, {"volt": 260.0, "rotate": 446.0, "pressure": 100.0, "vibration": 85.0},
+                               persist=True)
+    assert spike["status"] == "red"
+    assert pred.score_latest().set_index("machineID").loc[mid, "status"] == "red"

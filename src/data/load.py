@@ -14,8 +14,19 @@ FILES = {
 }
 
 
+def resolve_data_dir(data_dir=None) -> Path:
+    """Return data_dir if given, else DATA_DIR, falling back to SNAPSHOT_DIR for cloud deploys."""
+    if data_dir is not None:
+        return Path(data_dir)
+    if all((config.DATA_DIR / f).exists() for f in FILES.values()):
+        return config.DATA_DIR
+    if all((config.SNAPSHOT_DIR / f).exists() for f in FILES.values()):
+        return config.SNAPSHOT_DIR
+    return config.DATA_DIR
+
+
 def load_all(data_dir=None) -> dict[str, pd.DataFrame]:
-    d = Path(data_dir or config.DATA_DIR)
+    d = resolve_data_dir(data_dir)
     missing = [f for f in FILES.values() if not (d / f).exists()]
     if missing:
         raise FileNotFoundError(

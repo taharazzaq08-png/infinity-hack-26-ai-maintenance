@@ -95,6 +95,14 @@ def build_steps(machine_id: int, risk: float, reasons: list[str], search) -> str
             "Inspect the machine and escalate to a senior technician.")
 
 
+def _yellow_threshold() -> float:
+    try:
+        meta = json.loads((config.ARTIFACT_DIR / "meta.json").read_text(encoding="utf-8"))
+        return float(meta.get("threshold_yellow", 0.05))
+    except (OSError, ValueError, TypeError):
+        return 0.05
+
+
 def create_work_order(machine_id: int, status: str, risk: float, reasons: list[str],
                       search=None, source: str = "auto", db_path=None) -> tuple[dict, bool]:
     """Create a work order unless the machine already has an active one.
@@ -108,17 +116,23 @@ def create_work_order(machine_id: int, status: str, risk: float, reasons: list[s
     if row:
         return dict(row), False
 
-    problem = "; ".join(reasons[:3]) if reasons else f"Machine flagged {status.upper()} (risk {risk:.0%})"
-    if risk < 0.05:  # flagged by the live sensor check, not by the 24h trend model
+    if risk < _yellow_threshold():  # flagged by the live sensor check, not by the 24h trend model
         head = f"Machine {machine_id} flagged {status.upper()}: current sensor reading is far outside normal."
     else:
         head = f"Machine {machine_id} flagged {status.upper()}: model failure risk {risk:.0%} within 24h."
-    problem = f"{head} {problem}"
+    details = "; ".join(reasons[:3]) if reasons else ""
+    problem = f"{head} {details}".strip()
     steps = build_steps(machine_id, risk, reasons, search) if search is not None else \
         "Inspect the machine according to its manual and report findings."
     now = datetime.now().isoformat(timespec="seconds")
-    tech = pick_technician(db_path)
     with closing(_conn(db_path)) as c:
+        c.execute("BEGIN IMMEDIATE")
+        existing = c.execute("SELECT * FROM work_orders WHERE machine_id=? AND status IN ('open','in_progress') "
+                             "ORDER BY id DESC LIMIT 1", (machine_id,)).fetchone()
+        if existing:
+            c.rollback()
+            return dict(existing), False
+        tech = pick_technician(db_path)
         cur = c.execute(
             "INSERT INTO work_orders (machine_id, created_at, updated_at, priority, status, problem, "
             "risk, steps, technician, source) VALUES (?,?,?,?,?,?,?,?,?,?)",

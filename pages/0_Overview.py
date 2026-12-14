@@ -34,25 +34,26 @@ j[0].metric("Open", sum(o["status"] == "open" for o in orders))
 j[1].metric("In progress", sum(o["status"] == "in_progress" for o in orders))
 j[2].metric("Completed", len(done))
 j[3].metric("Avg. time to close", f"{sum(hours) / len(hours):.1f} h" if hours else "-")
-st.caption(f"Telegram alerts delivered: {sum(o['alert_status'] == 'sent' for o in orders)} of {len(orders)} tickets.")
+red_orders = [o for o in orders if o["priority"] in ("critical", "high")]
+st.caption(f"Telegram alerts delivered: {sum(o['alert_status'] == 'sent' for o in red_orders)} of {len(red_orders)} red tickets.")
 
 st.subheader("Machines to watch")
 top = scores.sort_values("risk", ascending=False).head(5).copy()
 top["status"] = top["status"].map(STATUS_EMOJI)
 top["why"] = top["reasons"].map(lambda xs: "; ".join(xs[:2]) or "-")
-st.dataframe(top[["status", "machineID", "risk", "why"]], hide_index=True,
+st.dataframe(top[["status", "machineID", "risk", "why"]], hide_index=True, width="stretch",
              column_config={"risk": st.column_config.ProgressColumn("Model risk (24h)", min_value=0, max_value=1, format="%.0f%%")})
 
 st.subheader("How reliable are the predictions?")
 mpath, epath = config.ARTIFACT_DIR / "metrics.json", config.ARTIFACT_DIR / "event_report.json"
 if mpath.exists():
-    t = json.loads(mpath.read_text())["test"]
+    t = json.loads(mpath.read_text(encoding="utf-8"))["test"]
     a = st.columns(3)
     a[0].metric("Precision", f"{t['precision']:.1%}")
     a[1].metric("Recall", f"{t['recall']:.1%}")
     a[2].metric("F1", f"{t['f1']:.1%}")
 if epath.exists():
-    e = json.loads(epath.read_text())
+    e = json.loads(epath.read_text(encoding="utf-8"))
     b = st.columns(3)
     b[0].metric("Failures warned 12h+ ahead", f"{e['warned_at_least_12h_before']:.0%}")
     b[1].metric("Median warning time", f"{e['median_lead_time_hours']:.0f} h" if e.get("median_lead_time_hours") is not None else "-")

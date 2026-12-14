@@ -21,7 +21,7 @@ def test_every_role_page_has_a_matching_guard_and_file():
     import pathlib
     for role, info in auth.ROLES.items():
         for path, _, _ in info["pages"]:
-            src = pathlib.Path(path).read_text()
+            src = pathlib.Path(path).read_text(encoding="utf-8")
             assert "auth.require_role" in src, f"{path} has no guard"
             assert f'"{role}"' in src.split("require_role(")[1].split(")")[0], f"{role} not allowed in {path}"
 

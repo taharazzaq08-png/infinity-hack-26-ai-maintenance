@@ -34,14 +34,15 @@ def ref(c: dict) -> str:
 
 def load_chunks() -> list[dict]:
     path = ingest.CHUNKS_PATH
-    pdfs = list(config.MANUALS_DIR.glob("*.pdf"))
-    stale = bool(pdfs) and (not path.exists()
-                            or max(p.stat().st_mtime for p in pdfs) > path.stat().st_mtime)
-    if stale:
+    pdfs = sorted(config.MANUALS_DIR.glob("*.pdf"))
+    if not pdfs:
+        raise FileNotFoundError("No manual found. Put a text-based PDF in the manuals/ folder.")
+    if not path.exists() or max(p.stat().st_mtime for p in pdfs) > path.stat().st_mtime:
         return ingest.ingest_all()[0]
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    raise FileNotFoundError("No manual found. Put a text-based PDF in the manuals/ folder.")
+    chunks = json.loads(path.read_text(encoding="utf-8"))
+    if {c["source"] for c in chunks} != {p.name for p in pdfs}:
+        return ingest.ingest_all()[0]
+    return chunks
 
 
 class ManualSearch:

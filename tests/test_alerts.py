@@ -96,6 +96,15 @@ def test_network_error_never_leaks_token(env, monkeypatch):
     assert not ok and TOKEN not in err and "network error" in err
 
 
+def test_timeout_shows_clean_message(env, monkeypatch):
+    def slow(url, json=None, timeout=None):
+        raise requests.ConnectTimeout(f"Connection to api.telegram.org timed out ({url})")
+
+    monkeypatch.setattr(requests, "post", slow)
+    ok, err = alerts.send_telegram("hi")
+    assert not ok and TOKEN not in err and "timed out" in err and "HTTPSConnectionPool" not in err
+
+
 def test_not_configured_is_explained_and_ticket_still_created(env, monkeypatch):
     db, search, _ = env
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN")

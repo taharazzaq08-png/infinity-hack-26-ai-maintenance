@@ -42,8 +42,16 @@ def send_telegram(text: str) -> tuple[bool, str]:
     try:
         r = requests.post(f"{API}/bot{token}/sendMessage", timeout=TIMEOUT,
                           json={"chat_id": chat, "text": text[:4000], "disable_web_page_preview": True})
-    except requests.RequestException as exc:
-        return False, clean(f"network error: {exc}")
+    except requests.Timeout:
+        return False, (
+            "Telegram network error: request timed out connecting to api.telegram.org "
+            "(Telegram may be blocked on this local network/ISP — works from cloud deployment)."
+        )
+    except requests.RequestException:
+        return False, (
+            "Telegram network error: could not reach api.telegram.org "
+            "(check your internet connection or network/ISP restrictions)."
+        )
     try:
         data = r.json()
     except ValueError:

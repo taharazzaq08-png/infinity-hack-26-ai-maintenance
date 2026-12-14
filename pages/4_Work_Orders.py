@@ -3,8 +3,7 @@ import streamlit as st
 
 from src.actions import alerts, automation
 from src.actions import work_order as wo
-from src.config import STATUS_EMOJI
-from src.ui import get_predictor, get_search, show_workflow_result
+from src.ui import get_predictor, get_search, mark_machine_repaired
 
 from src import auth
 
@@ -62,24 +61,25 @@ if scores is not None:
         if bad:
             st.warning(f"Telegram alert not sent: {bad[0]['error']}")
 
-last = st.session_state.get("last_reading_result")
-if last and last["status"] in ("red", "yellow"):
-    st.info(f"Last scored reading: {STATUS_EMOJI[last['status']]} Machine {last['machineID']} "
-            f"(risk {last['risk']:.1%})")
-    if st.button(f"Create work order for Machine {last['machineID']}"):
-        show_workflow_result(automation.handle_status(
-            last["machineID"], last["status"], last["risk"], last["reasons"], search, source="manual"))
-
 st.divider()
 
 # ---- list -----------------------------------------------------------------------
 st.subheader("All work orders")
+if "alert_flash" in st.session_state:
+    st.success(st.session_state.pop("alert_flash"))
+all_orders = wo.list_orders()
+k1, k2, k3, k4 = st.columns(4)
+k1.metric("Open", sum(o["status"] == "open" for o in all_orders))
+k2.metric("In progress", sum(o["status"] == "in_progress" for o in all_orders))
+k3.metric("Completed", sum(o["status"] == "done" for o in all_orders))
+k4.metric("Telegram alerts sent", sum(o["alert_status"] == "sent" for o in all_orders))
+
 flt = st.radio("Show", ["Active", "All", "Done"], horizontal=True)
-orders = wo.list_orders()
+orders = all_orders
 if flt == "Active":
-    orders = [o for o in orders if o["status"] in wo.ACTIVE]
+    orders = [o for o in all_orders if o["status"] in wo.ACTIVE]
 elif flt == "Done":
-    orders = [o for o in orders if o["status"] == "done"]
+    orders = [o for o in all_orders if o["status"] == "done"]
 
 if not orders:
     st.info("No work orders here yet.")
@@ -90,7 +90,7 @@ else:
         "Status": o["status"].replace("_", " "), "Technician": o["technician"],
         "Alert": ALERT_ICON.get(o["alert_status"], o["alert_status"]),
         "Created": o["created_at"].replace("T", " "),
-    } for o in orders]), hide_index=True)
+    } for o in orders]), hide_index=True, width="stretch")
 
     names = wo.technicians()
     for o in orders:
@@ -104,7 +104,8 @@ else:
                 if st.button("Resend alert", key=f"r{o['id']}"):
                     ok, err = alerts.notify_order(o)
                     if ok:
-                        st.success("Alert sent.")
+                        st.session_state["alert_flash"] = f"Alert sent for {wo.display_id(o['id'])}."
+                        st.rerun()
                     else:
                         st.error(err)
             a, b, c = st.columns([2, 2, 1])
@@ -115,4 +116,10 @@ else:
                                format_func=lambda s: s.replace("_", " "), key=f"s{o['id']}")
             if c.button("Save", key=f"b{o['id']}"):
                 wo.update_order(o["id"], status=stat, technician=tech)
+                if stat == "done" and o["status"] != "done":
+                    mark_machine_repaired(o["machine_id"])
+                    st.session_state["alert_flash"] = (
+                        f"{wo.display_id(o['id'])} marked done — Machine {o['machine_id']} "
+                        "maintenance logged and health reset to 🟢."
+                    )
                 st.rerun()

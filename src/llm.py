@@ -54,7 +54,7 @@ def _gemini_pick(key: str) -> str:
 
     def rank(n):
         first = re.findall(r"\d+(?:\.\d+)?", n)
-        return (0 if "lite" in n else 1, 0 if re.search("preview|exp", n) else 1,
+        return (1 if "lite" in n else 0, 0 if re.search("preview|exp", n) else 1,
                 float(first[0]) if first else 0.0)
 
     return max(ok, key=rank)
@@ -64,7 +64,7 @@ def _gemini(prompt: str, system: str | None) -> str:
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY not set")
-    model = _RESOLVED.get("gemini") or os.getenv("GEMINI_MODEL", DEFAULT_GEMINI)
+    model = _RESOLVED.get("gemini") or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI
     body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -104,7 +104,7 @@ def _groq(prompt: str, system: str | None) -> str:
     key = os.getenv("GROQ_API_KEY")
     if not key:
         raise RuntimeError("GROQ_API_KEY not set")
-    model = _RESOLVED.get("groq") or os.getenv("GROQ_MODEL", DEFAULT_GROQ)
+    model = _RESOLVED.get("groq") or os.getenv("GROQ_MODEL") or DEFAULT_GROQ
     messages = ([{"role": "system", "content": system}] if system else [])
     messages.append({"role": "user", "content": prompt})
     for attempt in (1, 2):

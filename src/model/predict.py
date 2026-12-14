@@ -23,6 +23,7 @@ class Predictor:
         self.model.load_model(mp)
         self.data = data if data is not None else load_all()
         self._latest = None
+        self._repaired_at: dict[int, pd.Timestamp] = {}
 
     # ---- helpers -------------------------------------------------------
     def status(self, p: float) -> str:
@@ -65,10 +66,23 @@ class Predictor:
         row = tel[tel["machineID"] == machine_id].sort_values("datetime").iloc[-1]
         return {s: float(row[s]) for s in SENSORS}
 
+    def _post_repair_errors(self, err: pd.DataFrame) -> pd.DataFrame:
+        if not self._repaired_at or err.empty:
+            return err
+        keep = pd.Series(True, index=err.index)
+        for mid, ts in self._repaired_at.items():
+            keep &= ~((err["machineID"] == mid) & (err["datetime"] < ts))
+        return err[keep]
+
     def _subset(self, machine_ids=None):
         tel = self.data["telemetry"]
         if machine_ids is not None:
             tel = tel[tel["machineID"].isin(machine_ids)]
+        if self._repaired_at:
+            keep = pd.Series(True, index=tel.index)
+            for mid, ts in self._repaired_at.items():
+                keep &= ~((tel["machineID"] == mid) & (tel["datetime"] < ts))
+            tel = tel[keep]
         return (tel.sort_values(["machineID", "datetime"])
                    .groupby("machineID").tail(LOOKBACK_ROWS))
 
@@ -76,7 +90,7 @@ class Predictor:
     def score_latest(self) -> pd.DataFrame:
         """Risk, status and reasons for every machine at its latest reading."""
         if self._latest is None:
-            feats = build_features(self._subset(), self.data["errors"],
+            feats = build_features(self._subset(), self._post_repair_errors(self.data["errors"]),
                                    self.data["maint"], self.data["machines"])
             last = feats.groupby("machineID").tail(1).reset_index(drop=True)
             X = last[FEATURE_COLS]
@@ -118,18 +132,25 @@ class Predictor:
 
         err = self.data["errors"]
         err = err[err["machineID"] == machine_id]
+        repaired_ts = self._repaired_at.get(machine_id)
+        if repaired_ts is not None and ts >= repaired_ts:
+            err = err[err["datetime"] >= repaired_ts]
         if errors:
             add = pd.DataFrame({"datetime": [ts] * len(errors), "machineID": machine_id,
                                 "errorID": list(errors)})
             add["datetime"] = add["datetime"].astype("datetime64[ns]")
             err = pd.concat([err, add], ignore_index=True)
 
-        sub = pd.concat([hist.tail(LOOKBACK_ROWS - 1), new], ignore_index=True)
+        prior = hist[hist["datetime"] < ts]
+        if repaired_ts is not None and ts >= repaired_ts:
+            prior = prior[prior["datetime"] >= repaired_ts]
+        prior = prior.tail(LOOKBACK_ROWS - 1)
+        sub = pd.concat([prior, new], ignore_index=True)
         feats = build_features(
             sub, err,
             self.data["maint"][self.data["maint"]["machineID"] == machine_id],
             self.data["machines"][self.data["machines"]["machineID"] == machine_id])
-        row = feats.tail(1)
+        row = feats[feats["datetime"] == ts].tail(1)
         X = row[FEATURE_COLS]
         p = float(self.model.predict_proba(X)[:, 1][0])
 
@@ -157,3 +178,20 @@ class Predictor:
             res["reasons"] = "; ".join(res["reasons"])
             out.append(res)
         return pd.DataFrame(out)
+
+    def mark_repaired(self, machine_id: int, reading: dict | None = None) -> dict:
+        """Log maintenance + post-repair check reading so the machine resets to healthy."""
+        machine_id = int(machine_id)
+        tel = self.data["telemetry"]
+        hist = tel[tel["machineID"] == machine_id].sort_values("datetime")
+        if hist.empty:
+            raise ValueError(f"Unknown machineID {machine_id}")
+        ts = hist["datetime"].iloc[-1] + pd.Timedelta(hours=1)
+        vals = {s: float(reading[s]) if reading and reading.get(s) is not None else float(self.meta["baseline"][s])
+                for s in SENSORS}
+
+        maint_add = pd.DataFrame([{"datetime": ts, "machineID": machine_id, "comp": "repaired"}])
+        maint_add["datetime"] = maint_add["datetime"].astype("datetime64[ns]")
+        self.data["maint"] = pd.concat([self.data["maint"], maint_add], ignore_index=True)
+        self._repaired_at[machine_id] = ts
+        return self.score_reading(machine_id, vals, timestamp=ts, persist=True)
