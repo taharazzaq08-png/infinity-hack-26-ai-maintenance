@@ -1,7 +1,7 @@
 # AI Maintenance Engineer for Pakistani Factories
 
 **The Infinity Hack '26 — AI Track (Virtual Hackathon)**
-
+🔗 **Live Demo:** https://ai-maintenance-engineer.streamlit.app/
 An AI maintenance engineer that predicts which machine will fail within 24 hours, tells floor technicians how to fix it in **English, Roman Urdu, or Urdu** (text or voice) with exact manual page numbers and past repair history, and automatically creates work orders and Telegram alerts.
 
 ---
@@ -81,6 +81,7 @@ streamlit run app.py
   ```
 
 ### Deploying to Streamlit Community Cloud
+Live at **https://ai-maintenance-engineer.streamlit.app/**.
 The repository includes pre-trained artifacts (`artifacts/`), the loaded motor manual (`manuals/`), and a `<1 MB` fleet snapshot (`data/snapshot/`) used automatically when the 76 MB `data/raw/PdM_telemetry.csv` is absent:
 1. Push this repo to GitHub (`.env` and `data/raw/*.csv` are gitignored).
 2. On [share.streamlit.io](https://share.streamlit.io), select your repo, branch `main`, and main file `app.py`.
