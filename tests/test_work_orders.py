@@ -123,3 +123,20 @@ def test_mark_repaired_resets_red_machine_to_green_and_can_retrigger():
                                persist=True)
     assert spike["status"] == "red"
     assert pred.score_latest().set_index("machineID").loc[mid, "status"] == "red"
+
+
+def test_wrong_csv_raises_clean_errors():
+    if not (config.ARTIFACT_DIR / "model.json").exists():
+        pytest.skip("Model artifact not present")
+    from src.data.load import load_all
+    from src.model.predict import Predictor
+
+    pred = Predictor(data=load_all(config.SNAPSHOT_DIR))
+    with pytest.raises(ValueError, match="Missing required columns"):
+        pred.score_rows(pd.DataFrame([{"foo": 1, "bar": 2}]))
+    with pytest.raises(ValueError, match="no data rows"):
+        pred.score_rows(pd.DataFrame(columns=["machineID", "volt", "rotate", "pressure", "vibration"]))
+    with pytest.raises(ValueError, match="invalid value for volt"):
+        pred.score_rows(pd.DataFrame([{"machineID": 1, "volt": float("nan"), "rotate": 440, "pressure": 100, "vibration": 40}]))
+    with pytest.raises(ValueError, match="unknown machineID 999"):
+        pred.score_rows(pd.DataFrame([{"machineID": 999, "volt": 170, "rotate": 440, "pressure": 100, "vibration": 40}]))
