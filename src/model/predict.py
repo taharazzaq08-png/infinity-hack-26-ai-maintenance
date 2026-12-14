@@ -1,5 +1,6 @@
 """Scoring: fleet status + single new sensor readings (what judges will test)."""
 import json
+import math
 
 import pandas as pd
 import xgboost as xgb
@@ -116,9 +117,15 @@ class Predictor:
         errors:  optional list like ["error1","error3"] seen at this timestamp
         persist: append the row to the machine's history (so later rows chain on it)
         """
-        missing = [s for s in SENSORS if reading.get(s) is None]
+        missing = [s for s in SENSORS if reading.get(s) is None or pd.isna(reading.get(s))]
         if missing:
             raise ValueError(f"Missing sensor values: {missing}")
+        if pd.isna(machine_id):
+            raise ValueError("Missing machineID")
+        for s in SENSORS:
+            val = float(reading[s])
+            if not math.isfinite(val):
+                raise ValueError(f"Invalid non-finite value for {s}")
         machine_id = int(machine_id)
         tel = self.data["telemetry"]
         hist = tel[tel["machineID"] == machine_id].sort_values("datetime")
@@ -166,6 +173,26 @@ class Predictor:
 
     def score_rows(self, df: pd.DataFrame, persist: bool = True) -> pd.DataFrame:
         """Batch: df needs machineID + the 4 sensors; datetime and errors optional."""
+        req = ["machineID", *SENSORS]
+        missing_cols = [c for c in req if c not in df.columns]
+        if missing_cols:
+            raise ValueError(f"Missing required columns: {missing_cols}")
+        if df.empty:
+            raise ValueError("CSV has no data rows to score.")
+
+        known = set(self.machine_ids())
+        for idx, r in df.iterrows():
+            if pd.isna(r["machineID"]):
+                raise ValueError(f"Row {idx + 1}: missing machineID")
+            mid = int(r["machineID"])
+            if mid not in known:
+                raise ValueError(f"Row {idx + 1}: unknown machineID {mid}")
+            for s in SENSORS:
+                if pd.isna(r[s]) or not math.isfinite(float(r[s])):
+                    raise ValueError(f"Row {idx + 1}: invalid value for {s}")
+            if "datetime" in df.columns and pd.notna(r["datetime"]):
+                pd.Timestamp(r["datetime"])
+
         out = []
         for _, r in df.iterrows():
             errs = None
